@@ -21,8 +21,8 @@ def upload_lightcurve(params, log=None):
 
         if target_pk:
             existing_datafiles = list_dataproducts(params, tom_config, target_pk, log=log)
-
-            delete_old_datafile_version(params, tom_config, existing_datafiles, log=log)
+            if existing_datafiles:
+                delete_old_datafile_version(params, tom_config, existing_datafiles, log=log)
 
         upload_datafile(params, tom_config, target_pk, target_groups, log=log)
 
@@ -51,7 +51,7 @@ def decide_whether_to_upload(params, log=None):
     if upload:
         lcologs.log(
             '-> Lightcurve has passed sanity checks and will be uploaded to TOM',
-            'warning',
+            'info',
             log=log
         )
 
@@ -116,18 +116,17 @@ def upload_datafile(params, tom_config, target_pk, target_groups, log=None):
 
     ur = {'target': target_pk, 'data_product_type': 'photometry', 'groups': target_groups}
 
-    file_data = {'file': (params['file_path'], open(params['file_path'],'rb'))}
-
     dataupload_url = concat_urls(tom_config['url'], 'api/dataproducts/')
 
-    response = requests.post(dataupload_url, data=ur, files=file_data, auth=tom_config['login'])
+    with open(params['file_path'], 'rb') as lightcurve:
+        file_data = {'file': (params['file_path'], lightcurve)}
+        response = requests.post(dataupload_url, data=ur, files=file_data, auth=tom_config['login'])
 
-    lcologs.log(
-        'Uploaded lightcurve file to TOM at URL: ' + repr(response.url) \
-        + ' with response: '+repr(response.text),
-        'info',
-        log=log
-    )
+    filename = os.path.basename(params['file_path'])
+    if 200 <= response.status_code < 300:
+        lcologs.log(f'Uploaded lightcurve {filename} to TOM (HTTP {response.status_code})', 'info', log=log)
+    else:
+        lcologs.log(f'TOM lightcurve upload failed for {filename} (HTTP {response.status_code})', 'warning', log=log)
 
 
 def get_session_with_retries():
@@ -193,8 +192,9 @@ def list_dataproducts(params, tom_config, target_pk, log=None):
 
     except requests.exceptions.ConnectionError:
         lcologs.log(
-            'Server is completely unreachable for ' + params['target_name'],
-            'error',
+            'Could not list existing TOM datafiles for ' + params['target_name'] +
+            '. Skipping removal of previous versions and continuing with the upload.',
+            'warning',
             log=log
         )
 
